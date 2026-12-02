@@ -772,7 +772,54 @@
     }
 }
 
+- (void)test35ThatStaticImageIOCoderScaleDownLimitBytesWorks {
+    // JPEG is decoded by the static `SDImageIOCoder`, not `SDImageIOAnimatedCoder`
+    NSURL *url = [[NSBundle bundleForClass:[self class]] URLForResource:@"TestImageLarge" withExtension:@"jpg"];
+    NSData *data = [NSData dataWithContentsOfURL:url];
+    CGSize originalSize = CGSizeMake(5250, 3450);
+    NSUInteger limitBytes = 1000 * 1000 * 4; // 1000x1000 pixel
+    CGSize expectedSize = [SDImageCoderHelper scaledSizeWithImageSize:originalSize limitBytes:limitBytes bytesPerPixel:4 frameCount:1];
+    
+    // Normal decoding
+    UIImage *image = [SDImageIOCoder.sharedCoder decodedImageWithData:data options:@{SDImageCoderDecodeScaleDownLimitBytes : @(limitBytes)}];
+    [self verifyScaledDownImage:image expectedSize:expectedSize limitBytes:limitBytes];
+    
+    // Progressive decoding
+    SDImageIOCoder *incrementalCoder = [[SDImageIOCoder alloc] initIncrementalWithOptions:@{SDImageCoderDecodeScaleDownLimitBytes : @(limitBytes)}];
+    [incrementalCoder updateIncrementalData:data finished:YES];
+    UIImage *incrementalImage = [incrementalCoder incrementalDecodedImageWithOptions:nil];
+    [self verifyScaledDownImage:incrementalImage expectedSize:expectedSize limitBytes:limitBytes];
+    
+    // Without the limit, keep the full size
+    UIImage *fullImage = [SDImageIOCoder.sharedCoder decodedImageWithData:data options:nil];
+    expect(CGImageGetWidth(fullImage.CGImage)).equal(originalSize.width);
+    expect(CGImageGetHeight(fullImage.CGImage)).equal(originalSize.height);
+}
+
+- (void)test36ThatScaleDownLargeImagesWorksForJPEG {
+    // `SDWebImageScaleDownLargeImages` should scale down a large JPEG, the same as a large PNG
+    NSURL *url = [[NSBundle bundleForClass:[self class]] URLForResource:@"TestImageLarge" withExtension:@"jpg"];
+    NSData *data = [NSData dataWithContentsOfURL:url];
+    NSUInteger defaultLimitBytes = SDImageCoderHelper.defaultScaleDownLimitBytes;
+    NSUInteger limitBytes = 1000 * 1000 * 4; // 1000x1000 pixel
+    SDImageCoderHelper.defaultScaleDownLimitBytes = limitBytes;
+    UIImage *image = SDImageCacheDecodeImageData(data, url.absoluteString, SDWebImageScaleDownLargeImages, nil);
+    SDImageCoderHelper.defaultScaleDownLimitBytes = defaultLimitBytes;
+    CGSize expectedSize = [SDImageCoderHelper scaledSizeWithImageSize:CGSizeMake(5250, 3450) limitBytes:limitBytes bytesPerPixel:4 frameCount:1];
+    [self verifyScaledDownImage:image expectedSize:expectedSize limitBytes:limitBytes];
+}
+
 #pragma mark - Utils
+
+- (void)verifyScaledDownImage:(UIImage *)image expectedSize:(CGSize)expectedSize limitBytes:(NSUInteger)limitBytes {
+    expect(image).notTo.beNil();
+    size_t width = CGImageGetWidth(image.CGImage);
+    size_t height = CGImageGetHeight(image.CGImage);
+    // ImageIO thumbnail rounds the shorter side
+    expect(ABS((double)width - expectedSize.width)).beLessThanOrEqualTo(1);
+    expect(ABS((double)height - expectedSize.height)).beLessThanOrEqualTo(1);
+    expect(width * height * 4).beLessThanOrEqualTo(limitBytes);
+}
 
 - (void)verifyCoder:(id<SDImageCoder>)coder
 withLocalImageURL:(NSURL *)imageUrl
