@@ -33,6 +33,7 @@ static NSString * kSDCGImageDestinationEncodeToISOGainmap = @"kCGImageDestinatio
     BOOL _finished;
     BOOL _preserveAspectRatio;
     CGSize _thumbnailSize;
+    NSUInteger _limitBytes;
     BOOL _lazyDecode;
     BOOL _decodeToHDR;
 }
@@ -200,6 +201,12 @@ static NSString * kSDCGImageDestinationEncodeToISOGainmap = @"kCGImageDestinatio
     
     BOOL decodeToHDR = [options[SDImageCoderDecodeToHDR] boolValue];
     
+    NSUInteger limitBytes = 0;
+    NSNumber *limitBytesValue = options[SDImageCoderDecodeScaleDownLimitBytes];
+    if (limitBytesValue != nil) {
+        limitBytes = limitBytesValue.unsignedIntegerValue;
+    }
+    
     NSString *typeIdentifierHint = options[SDImageCoderDecodeTypeIdentifierHint];
     if (!typeIdentifierHint) {
         // Check file extension and convert to UTI, from: https://stackoverflow.com/questions/1506251/getting-an-uniform-type-identifier-for-a-given-extension
@@ -227,6 +234,18 @@ static NSString * kSDCGImageDestinationEncodeToISOGainmap = @"kCGImageDestinatio
     }
     if (!source) {
         return nil;
+    }
+    
+    // Scale down to limit bytes if need
+    if (limitBytes > 0) {
+        NSDictionary *properties = (__bridge_transfer NSDictionary *)CGImageSourceCopyPropertiesAtIndex(source, 0, NULL);
+        CGFloat pixelWidth = [properties[(__bridge NSString *)kCGImagePropertyPixelWidth] doubleValue];
+        CGFloat pixelHeight = [properties[(__bridge NSString *)kCGImagePropertyPixelHeight] doubleValue];
+        // Hack since ImageIO public API (not CGImageDecompressor/CMPhoto) always return back RGBA8888 CGImage
+        CGSize framePixelSize = [SDImageCoderHelper scaledSizeWithImageSize:CGSizeMake(pixelWidth, pixelHeight) limitBytes:limitBytes bytesPerPixel:4 frameCount:1];
+        // Override thumbnail size
+        thumbnailSize = framePixelSize;
+        preserveAspectRatio = YES;
     }
     
     CFStringRef uttype = CGImageSourceGetType(source);
@@ -271,6 +290,12 @@ static NSString * kSDCGImageDestinationEncodeToISOGainmap = @"kCGImageDestinatio
             preserveAspectRatio = preserveAspectRatioValue.boolValue;
         }
         _preserveAspectRatio = preserveAspectRatio;
+        NSUInteger limitBytes = 0;
+        NSNumber *limitBytesValue = options[SDImageCoderDecodeScaleDownLimitBytes];
+        if (limitBytesValue != nil) {
+            limitBytes = limitBytesValue.unsignedIntegerValue;
+        }
+        _limitBytes = limitBytes;
         BOOL lazyDecode = YES; // Defaults YES for static image coder
         NSNumber *lazyDecodeValue = options[SDImageCoderDecodeUseLazyDecoding];
         if (lazyDecodeValue != nil) {
@@ -316,6 +341,15 @@ static NSString * kSDCGImageDestinationEncodeToISOGainmap = @"kCGImageDestinatio
             // oriented incorrectly sometimes. (Unlike the image born of initWithData
             // in didCompleteWithError.) So save it here and pass it on later.
             _orientation = (CGImagePropertyOrientation)orientationValue;
+            
+            // Scale down to limit bytes if need
+            if (_limitBytes > 0 && _width > 0 && _height > 0) {
+                // Hack since ImageIO public API (not CGImageDecompressor/CMPhoto) always return back RGBA8888 CGImage
+                CGSize framePixelSize = [SDImageCoderHelper scaledSizeWithImageSize:CGSizeMake(_width, _height) limitBytes:_limitBytes bytesPerPixel:4 frameCount:1];
+                // Override thumbnail size
+                _thumbnailSize = framePixelSize;
+                _preserveAspectRatio = YES;
+            }
         }
     }
 }
