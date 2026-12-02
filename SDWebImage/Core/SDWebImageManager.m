@@ -375,6 +375,12 @@ static BOOL SDContextDecodeToHDR(SDWebImageContext * _Nullable context) {
     if (context[SDWebImageContextOriginalQueryCacheType]) {
         originalQueryCacheType = [context[SDWebImageContextOriginalQueryCacheType] integerValue];
     }
+    // The original image in memory cache is not the HDR image, the HDR image should be decoded from the original data
+    // Strip the memory from the originalQueryCacheType
+    if (SDContextDecodeToHDR(context)) {
+        if (originalQueryCacheType == SDImageCacheTypeMemory) originalQueryCacheType = SDImageCacheTypeNone;
+        if (originalQueryCacheType == SDImageCacheTypeAll) originalQueryCacheType = SDImageCacheTypeDisk;
+    }
     
     // Check whether we should query original cache
     BOOL shouldQueryOriginalCache = (originalQueryCacheType != SDImageCacheTypeNone);
