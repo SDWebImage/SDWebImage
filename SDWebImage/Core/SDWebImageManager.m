@@ -18,6 +18,16 @@
 static id<SDImageCache> _defaultImageCache;
 static id<SDImageLoader> _defaultImageLoader;
 
+// Whether the context decodes the image to HDR, through `SDWebImageContextImageDecodeToHDR` or the decode options
+static BOOL SDContextDecodeToHDR(SDWebImageContext * _Nullable context) {
+    NSNumber *decodeToHDR = context[SDWebImageContextImageDecodeToHDR];
+    if (decodeToHDR == nil) {
+        SDImageCoderOptions *decodeOptions = context[SDWebImageContextImageDecodeOptions];
+        decodeToHDR = decodeOptions[SDImageCoderDecodeToHDR];
+    }
+    return decodeToHDR.boolValue;
+}
+
 @interface SDWebImageCombinedOperation ()
 
 @property (assign, nonatomic, getter = isCancelled) BOOL cancelled;
@@ -165,6 +175,12 @@ static id<SDImageLoader> _defaultImageLoader;
             preserveAspectRatio = preserveAspectRatioValue.boolValue;
         }
         key = SDThumbnailedKeyForKey(key, thumbnailSize, preserveAspectRatio);
+    }
+    
+    // HDR Key Appending
+    // The HDR and SDR decoding of the same data are different images, they should not share the memory cache
+    if (SDContextDecodeToHDR(context)) {
+        key = SDTransformedKeyForKey(key, @"HDR");
     }
     
     // Transformer Key Appending
@@ -359,6 +375,12 @@ static id<SDImageLoader> _defaultImageLoader;
     if (context[SDWebImageContextOriginalQueryCacheType]) {
         originalQueryCacheType = [context[SDWebImageContextOriginalQueryCacheType] integerValue];
     }
+    // The original image in memory cache is not the HDR image, the HDR image should be decoded from the original data
+    // Strip the memory from the originalQueryCacheType
+    if (SDContextDecodeToHDR(context)) {
+        if (originalQueryCacheType == SDImageCacheTypeMemory) originalQueryCacheType = SDImageCacheTypeNone;
+        if (originalQueryCacheType == SDImageCacheTypeAll) originalQueryCacheType = SDImageCacheTypeDisk;
+    }
     
     // Check whether we should query original cache
     BOOL shouldQueryOriginalCache = (originalQueryCacheType != SDImageCacheTypeNone);
@@ -379,7 +401,8 @@ static id<SDImageLoader> _defaultImageLoader;
                 return;
             } else {
                 // Write back the disk image into memory cache, with the correct key
-                if (cacheType == SDImageCacheTypeDisk) {
+                // The HDR image is not the original image, it's stored under the HDR key by the store cache process
+                if (cacheType == SDImageCacheTypeDisk && !SDContextDecodeToHDR(context)) {
                     // Sync
                     [imageCache storeImage:cachedImage imageData:nil forKey:key cacheType:SDImageCacheTypeMemory completion:nil];
                 }
@@ -518,6 +541,10 @@ static id<SDImageLoader> _defaultImageLoader;
         cacheData = nil; // thumbnail don't store full size data
         originalImage = nil; // thumbnail don't have full size image
     }
+    if (SDContextDecodeToHDR(context)) {
+        cacheData = nil; // HDR image don't store the data again, it's stored under the original key
+        originalImage = nil; // HDR image is not the original (SDR) image
+    }
     
     if (shouldTransformImage) {
         // transformed cache key
@@ -624,6 +651,13 @@ static id<SDImageLoader> _defaultImageLoader;
         storeCacheType = [context[SDWebImageContextStoreCacheType] integerValue];
     }
     id<SDWebImageCacheSerializer> cacheSerializer = context[SDWebImageContextCacheSerializer];
+    
+    // The HDR image is stored into memory cache only, the data is stored under the original key
+    // Encoding it would store another (SDR by default) data into disk cache under the HDR key
+    if (SDContextDecodeToHDR(context)) {
+        if (storeCacheType == SDImageCacheTypeDisk) storeCacheType = SDImageCacheTypeNone;
+        if (storeCacheType == SDImageCacheTypeAll) storeCacheType = SDImageCacheTypeMemory;
+    }
     
     // transformed cache key
     NSString *key = [self cacheKeyForURL:url context:context];

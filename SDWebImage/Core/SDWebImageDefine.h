@@ -341,6 +341,7 @@ FOUNDATION_EXPORT SDWebImageContextOption _Nonnull const SDWebImageContextImageS
 /**
  A Boolean value (NSNumber) to provide converting to HDR during decoding. Currently if number is 0, use SDR, else use HDR. But we may extend this option to use `NSUInteger` in the future (means, think this options as int number, but not actual boolean)
  @note Supported by iOS 17 and above when using ImageIO coder (third-party coder can support lower firmware)
+ @note The HDR image is stored into memory cache with its own cache key (see `SDWebImageManager.cacheKeyForURL:context:`), so it does not effect the SDR image of the same URL. The disk cache keeps the image data once, under the original key.
  Defaults to @(NO), decoder will automatically convert SDR.
  */
 FOUNDATION_EXPORT SDWebImageContextOption _Nonnull const SDWebImageContextImageDecodeToHDR;

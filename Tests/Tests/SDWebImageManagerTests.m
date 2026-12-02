@@ -664,6 +664,116 @@
     [self waitForExpectationsWithCommonTimeout];
 }
 
+- (void)test24ThatHDRDecodeShouldNotShareMemoryCacheWithSDRDecode {
+    XCTestExpectation *expectation = [self expectationWithDescription:@"HDR and SDR decoding of the same URL should not get each other from memory cache, and share the disk data"];
+    
+    NSURL *url = [NSURL URLWithString:@"https://www.example.com/TestHDR-24.heic"];
+    NSString *originalKey = [SDWebImageManager.sharedManager cacheKeyForURL:url];
+    NSString *HDRKey = [SDWebImageManager.sharedManager cacheKeyForURL:url context:@{SDWebImageContextImageDecodeToHDR : @(YES)}];
+    expect(HDRKey).notTo.equal(originalKey);
+    // Decode options set to HDR should give the same key
+    expect([SDWebImageManager.sharedManager cacheKeyForURL:url context:@{SDWebImageContextImageDecodeOptions : @{SDImageCoderDecodeToHDR : @(YES)}}]).equal(HDRKey);
+    
+    // 1. Store the HDR data to disk only, no network
+    NSData *HDRData = [NSData dataWithContentsOfFile:[[NSBundle bundleForClass:[self class]] pathForResource:@"TestHDR" ofType:@"heic"]];
+    [SDImageCache.sharedImageCache removeImageFromMemoryForKey:originalKey];
+    [SDImageCache.sharedImageCache removeImageForKey:HDRKey fromDisk:YES withCompletion:nil];
+    [SDImageCache.sharedImageCache storeImageDataToDisk:HDRData forKey:originalKey];
+    
+    // 2. SDR load, from disk
+    [SDWebImageManager.sharedManager loadImageWithURL:url options:SDWebImageWaitStoreCache context:nil progress:nil completed:^(UIImage * _Nullable SDRImage, NSData * _Nullable data, NSError * _Nullable error, SDImageCacheType cacheType, BOOL finished, NSURL * _Nullable imageURL) {
+        expect(SDRImage).notTo.beNil();
+        expect([SDRImage.sd_decodeOptions[SDImageCoderDecodeToHDR] boolValue]).beFalsy();
+        
+        // 3. HDR load should not get the SDR image from memory cache, but decode the same disk data
+        [SDWebImageManager.sharedManager loadImageWithURL:url options:SDWebImageWaitStoreCache context:@{SDWebImageContextImageDecodeToHDR : @(YES)} progress:nil completed:^(UIImage * _Nullable HDRImage, NSData * _Nullable HDRImageData, NSError * _Nullable HDRError, SDImageCacheType HDRCacheType, BOOL HDRFinished, NSURL * _Nullable HDRImageURL) {
+            expect(HDRImage).notTo.beNil();
+            expect([HDRImage.sd_decodeOptions[SDImageCoderDecodeToHDR] boolValue]).beTruthy();
+            expect(HDRCacheType).equal(SDImageCacheTypeDisk);
+            
+            // 4. Memory cache keeps both decodes; disk keeps the data once, under the original key
+            UIImage *originalMemoryImage = [SDImageCache.sharedImageCache imageFromMemoryCacheForKey:originalKey];
+            expect([originalMemoryImage.sd_decodeOptions[SDImageCoderDecodeToHDR] boolValue]).beFalsy();
+            UIImage *HDRMemoryImage = [SDImageCache.sharedImageCache imageFromMemoryCacheForKey:HDRKey];
+            expect([HDRMemoryImage.sd_decodeOptions[SDImageCoderDecodeToHDR] boolValue]).beTruthy();
+            expect([SDImageCache.sharedImageCache diskImageDataExistsWithKey:HDRKey]).beFalsy();
+            expect([SDImageCache.sharedImageCache diskImageDataForKey:originalKey]).equal(HDRData);
+            
+            [expectation fulfill];
+        }];
+    }];
+    
+    [self waitForExpectationsWithCommonTimeout];
+}
+
+- (void)test25ThatHDRDecodeFromDiskShouldNotWriteBackToOriginalMemoryKey {
+    XCTestExpectation *expectation = [self expectationWithDescription:@"HDR decoding from the original disk cache should not write the HDR image back under the original memory key"];
+    
+    NSURL *url = [NSURL URLWithString:@"https://www.example.com/TestHDR-25.heic"];
+    NSString *originalKey = [SDWebImageManager.sharedManager cacheKeyForURL:url];
+    NSString *HDRKey = [SDWebImageManager.sharedManager cacheKeyForURL:url context:@{SDWebImageContextImageDecodeToHDR : @(YES)}];
+    
+    // 1. Store the HDR data to disk only, no network
+    NSData *HDRData = [NSData dataWithContentsOfFile:[[NSBundle bundleForClass:[self class]] pathForResource:@"TestHDR" ofType:@"heic"]];
+    [SDImageCache.sharedImageCache removeImageFromMemoryForKey:originalKey];
+    [SDImageCache.sharedImageCache removeImageFromMemoryForKey:HDRKey];
+    [SDImageCache.sharedImageCache storeImageDataToDisk:HDRData forKey:originalKey];
+    
+    // 2. HDR load first, from the original disk cache
+    [SDWebImageManager.sharedManager loadImageWithURL:url options:SDWebImageWaitStoreCache context:@{SDWebImageContextImageDecodeToHDR : @(YES)} progress:nil completed:^(UIImage * _Nullable HDRImage, NSData * _Nullable data, NSError * _Nullable error, SDImageCacheType cacheType, BOOL finished, NSURL * _Nullable imageURL) {
+        expect(HDRImage).notTo.beNil();
+        expect([HDRImage.sd_decodeOptions[SDImageCoderDecodeToHDR] boolValue]).beTruthy();
+        expect(cacheType).equal(SDImageCacheTypeDisk);
+        
+        // 3. The original memory key should not hold the HDR image, so the next SDR load gets an SDR image
+        UIImage *originalMemoryImage = [SDImageCache.sharedImageCache imageFromMemoryCacheForKey:originalKey];
+        expect([originalMemoryImage.sd_decodeOptions[SDImageCoderDecodeToHDR] boolValue]).beFalsy();
+        [SDWebImageManager.sharedManager loadImageWithURL:url options:SDWebImageWaitStoreCache context:nil progress:nil completed:^(UIImage * _Nullable SDRImage, NSData * _Nullable SDRData, NSError * _Nullable SDRError, SDImageCacheType SDRCacheType, BOOL SDRFinished, NSURL * _Nullable SDRImageURL) {
+            expect(SDRImage).notTo.beNil();
+            expect([SDRImage.sd_decodeOptions[SDImageCoderDecodeToHDR] boolValue]).beFalsy();
+            
+            [expectation fulfill];
+        }];
+    }];
+    
+    [self waitForExpectationsWithCommonTimeout];
+}
+
+- (void)test26ThatHDRDecodeShouldNotUseOriginalMemoryCache {
+    XCTestExpectation *expectation = [self expectationWithDescription:@"HDR decoding should not take the SDR image from the original memory cache, even when the original query cache type contains memory"];
+    
+    NSURL *url = [NSURL URLWithString:@"https://www.example.com/TestHDR-26.heic"];
+    NSString *originalKey = [SDWebImageManager.sharedManager cacheKeyForURL:url];
+    NSString *HDRKey = [SDWebImageManager.sharedManager cacheKeyForURL:url context:@{SDWebImageContextImageDecodeToHDR : @(YES)}];
+    
+    // 1. The data in disk, and an SDR image in memory under the original key
+    NSData *HDRData = [NSData dataWithContentsOfFile:[[NSBundle bundleForClass:[self class]] pathForResource:@"TestHDR" ofType:@"heic"]];
+    UIImage *SDRImage = [SDImageCodersManager.sharedManager decodedImageWithData:HDRData options:@{SDImageCoderDecodeToHDR : @(NO)}];
+    expect(SDRImage).notTo.beNil();
+    [SDImageCache.sharedImageCache removeImageFromMemoryForKey:HDRKey];
+    [SDImageCache.sharedImageCache storeImageDataToDisk:HDRData forKey:originalKey];
+    [SDImageCache.sharedImageCache storeImageToMemory:SDRImage forKey:originalKey];
+    
+    // 2. HDR load which allows the original query from memory, should still decode the disk data to HDR
+    SDWebImageContext *context = @{
+        SDWebImageContextImageDecodeToHDR : @(YES),
+        SDWebImageContextOriginalQueryCacheType : @(SDImageCacheTypeAll)
+    };
+    [SDWebImageManager.sharedManager loadImageWithURL:url options:SDWebImageWaitStoreCache context:context progress:nil completed:^(UIImage * _Nullable image, NSData * _Nullable data, NSError * _Nullable error, SDImageCacheType cacheType, BOOL finished, NSURL * _Nullable imageURL) {
+        expect(image).notTo.beNil();
+        expect(image).notTo.beIdenticalTo(SDRImage);
+        expect([image.sd_decodeOptions[SDImageCoderDecodeToHDR] boolValue]).beTruthy();
+        expect(cacheType).equal(SDImageCacheTypeDisk);
+        // The HDR memory cache should hold the HDR image
+        UIImage *HDRMemoryImage = [SDImageCache.sharedImageCache imageFromMemoryCacheForKey:HDRKey];
+        expect([HDRMemoryImage.sd_decodeOptions[SDImageCoderDecodeToHDR] boolValue]).beTruthy();
+        
+        [expectation fulfill];
+    }];
+    
+    [self waitForExpectationsWithCommonTimeout];
+}
+
 - (NSString *)testJPEGPath {
     NSBundle *testBundle = [NSBundle bundleForClass:[self class]];
     return [testBundle pathForResource:@"TestImage" ofType:@"jpg"];
