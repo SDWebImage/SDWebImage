@@ -11,16 +11,16 @@ on:
 permissions:
   contents: read
 
+# Use the runner's default Xcode so its SDKs match the preinstalled simulator runtimes.
 jobs:
   Lint:
     name: Cocoapods Lint
     runs-on: macos-15
     env:
       LC_ALL: en_US.UTF-8
-      DEVELOPER_DIR: /Applications/Xcode_16.3.app
     steps:
       - name: Checkout
-        uses: actions/checkout@v3
+        uses: actions/checkout@v6
 
       - name: Install Cocoapods
         run: gem install cocoapods --no-document --quiet
@@ -44,18 +44,17 @@ jobs:
     runs-on: macos-15
     env:
       LC_ALL: en_US.UTF-8
-      DEVELOPER_DIR: /Applications/Xcode_16.3.app
       WORKSPACE_NAME: SDWebImage.xcworkspace
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
       iosDestination: generic/platform=iOS Simulator
-      macOSDestination: platform=macOS,arch=x86_64
+      macOSDestination: platform=macOS,arch=arm64
       macCatalystDestination: platform=macOS,arch=x86_64,variant=Mac Catalyst
       tvOSDestination: generic/platform=tvOS Simulator
       watchOSDestination: generic/platform=watchOS Simulator
       visionOSDestination: generic/platform=visionOS Simulator
     steps:
       - name: Checkout
-        uses: actions/checkout@v3
+        uses: actions/checkout@v6
 
       - name: Install Cocoapods
         run: gem install cocoapods --no-document --quiet
@@ -99,7 +98,6 @@ jobs:
     runs-on: macos-15
     env:
       LC_ALL: en_US.UTF-8
-      DEVELOPER_DIR: /Applications/Xcode_16.3.app
       WORKSPACE_NAME: SDWebImage.xcworkspace
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
     # use matrix to generate jobs for each platform
@@ -109,24 +107,29 @@ jobs:
         platform: [iOS, macOS, tvOS, visionOS]
         include:
           - platform: iOS
-            destination: platform=iOS Simulator,name=iPhone 16 Pro Max
+            simulatorSDK: iphonesimulator
+            device: iPhone 16 Pro Max
             scheme: iOS
             flag: ios
           - platform: macOS
-            destination: platform=macOS,arch=x86_64
+            destination: platform=macOS,arch=arm64
             scheme: Mac
             flag: macos
           - platform: tvOS
-            destination: platform=tvOS Simulator,name=Apple TV 4K (3rd generation)
+            simulatorSDK: appletvsimulator
+            device: Apple TV 4K (3rd generation)
             scheme: TV
             flag: tvos
           - platform: visionOS
-            destination: platform=visionOS Simulator,name=Apple Vision Pro,OS=2.4
+            simulatorSDK: xrsimulator
+            device: Apple Vision Pro
             scheme: Vision
+            # Avoid running timing-sensitive tests on multiple Vision Pro clones.
+            testOptions: -parallel-testing-enabled NO
             flag: visionos
     steps:
       - name: Checkout
-        uses: actions/checkout@v3
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
@@ -150,8 +153,31 @@ jobs:
       - name: Run test
         run: |
           set -o pipefail
-          xcodebuild build-for-testing -workspace "${{ env.WORKSPACE_NAME }}" -scheme "Tests ${{ matrix.scheme }}" -destination "${{ matrix.destination }}" -configuration Debug CODE_SIGNING_ALLOWED=NO | xcpretty -c
-          xcodebuild test-without-building -workspace "${{ env.WORKSPACE_NAME }}" -scheme "Tests ${{ matrix.scheme }}" -destination "${{ matrix.destination }}" -configuration Debug CODE_SIGNING_ALLOWED=NO
+          destination="${{ matrix.destination }}"
+          if [[ -n "${{ matrix.simulatorSDK }}" ]]; then
+            # CoreSimulator can report no devices while the runtime images mount.
+            # Prefer the SDK version when multiple runtimes have the same model.
+            version=$(xcrun --sdk "${{ matrix.simulatorSDK }}" --show-sdk-version)
+            for attempt in {1..6}; do
+              udid=$(xcrun simctl list devices available -j | jq -r \
+                --arg model "${{ matrix.device }}" --arg version "$version" '
+                [.devices | to_entries[] | (.key | split("-")[1:] | map(tonumber)) as $os
+                 | .value[] | select(.name == $model) | {os: $os, udid}]
+                | sort_by((.os == ($version | split(".") | map(tonumber))), .os)
+                | last | .udid // empty')
+              [[ -n "$udid" ]] && break
+              echo "Waiting for ${{ matrix.device }} (attempt $attempt)"
+              sleep 10
+            done
+            if [[ -z "$udid" ]]; then
+              xcrun simctl list devices
+              exit 1
+            fi
+            xcrun simctl bootstatus "$udid" -b
+            destination="id=$udid"
+          fi
+          xcodebuild build-for-testing -workspace "${{ env.WORKSPACE_NAME }}" -scheme "Tests ${{ matrix.scheme }}" -destination "$destination" -configuration Debug CODE_SIGNING_ALLOWED=NO | xcpretty -c
+          xcodebuild test-without-building ${{ matrix.testOptions }} -workspace "${{ env.WORKSPACE_NAME }}" -scheme "Tests ${{ matrix.scheme }}" -destination "$destination" -configuration Debug CODE_SIGNING_ALLOWED=NO
           mv ~/Library/Developer/Xcode/DerivedData/ "./DerivedData/${{ matrix.platform }}"
           
       - name: Code Coverage
@@ -166,12 +192,11 @@ jobs:
     runs-on: macos-15
     env:
       LC_ALL: en_US.UTF-8
-      DEVELOPER_DIR: /Applications/Xcode_16.3.app
       PROJECT_NAME: SDWebImage.xcodeproj
       SCHEME_NAME: SDWebImage
     steps:
       - name: Checkout
-        uses: actions/checkout@v3
+        uses: actions/checkout@v6
 
       - name: Build the SwiftPM
         run: |
