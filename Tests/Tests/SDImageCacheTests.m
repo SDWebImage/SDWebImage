@@ -247,6 +247,40 @@ static NSString *kTestImageKeyPNG = @"TestImageKey.png";
     }
 }
 
+- (void)testSyncDiskQueryReleasesCompletion {
+    [self checkDiskQueryReleasesCompletionWithOptions:SDImageCacheQueryDiskDataSync];
+}
+
+- (void)testAsyncDiskQueryReleasesCompletion {
+    [self checkDiskQueryReleasesCompletionWithOptions:0];
+}
+
+- (void)checkDiskQueryReleasesCompletionWithOptions:(SDImageCacheOptions)options {
+    XCTestExpectation *completed = [self expectationWithDescription:@"Disk query finished"];
+    __weak NSObject *weakObject;
+    __block NSUInteger callbacks = 0;
+    SDImageCacheToken *token;
+    @autoreleasepool {
+        NSObject *object = [NSObject new];
+        weakObject = object;
+        token = [SDImageCache.sharedImageCache queryCacheOperationForKey:NSUUID.UUID.UUIDString options:options done:^(UIImage *image, NSData *data, SDImageCacheType cacheType) {
+            XCTAssertNotNil(object);
+            XCTAssertEqual(cacheType, SDImageCacheTypeDisk);
+            callbacks++;
+            if (callbacks == 1) {
+                [completed fulfill];
+            }
+        }];
+        [self waitForExpectationsWithCommonTimeout];
+    }
+
+    // Holding the token after delivery must not keep the callback's captures alive.
+    XCTAssertNotNil(token);
+    XCTAssertNil(weakObject);
+    [token cancel];
+    XCTAssertEqual(callbacks, 1);
+}
+
 - (void)test20InitialCacheSize{
     expect([[SDImageCache sharedImageCache] totalDiskSize]).to.equal(0);
 }
