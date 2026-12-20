@@ -45,6 +45,18 @@ static BOOL SDIsThumbnailKey(NSString *key) {
     return self;
 }
 
+- (void)completeWithImage:(nullable UIImage *)image data:(nullable NSData *)data {
+    SDImageCacheQueryCompletionBlock doneBlock;
+    @synchronized (self) {
+        // Claim the callback at delivery time so cancellation can still win while queued.
+        doneBlock = self.doneBlock;
+        self.doneBlock = nil;
+    }
+    if (doneBlock) {
+        doneBlock(image, data, SDImageCacheTypeDisk);
+    }
+}
+
 - (void)cancel {
     @synchronized (self) {
         if (self.isCancelled) {
@@ -685,33 +697,22 @@ static NSString * _defaultDiskCacheDirectory;
             diskData = queryDiskDataBlock();
             diskImage = queryDiskImageBlock(diskData);
         });
-        if (doneBlock) {
-            doneBlock(diskImage, diskData, SDImageCacheTypeDisk);
-        }
+        [operation completeWithImage:diskImage data:diskData];
     } else {
         dispatch_async(self.ioQueue, ^{
             NSData* diskData = queryDiskDataBlock();
             UIImage* diskImage = queryDiskImageBlock(diskData);
             @synchronized (operation) {
-                if (operation.isCancelled) {
+                if (!operation.doneBlock) {
                     return;
                 }
             }
-            if (doneBlock) {
-                [(queue ?: SDCallbackQueue.mainQueue) async:^{
-                    // Dispatch from IO queue to main queue need time, user may call cancel during the dispatch timing
-                    // This check is here to avoid double callback (one is from `SDImageCacheToken` in sync)
-                    @synchronized (operation) {
-                        if (operation.isCancelled) {
-                            return;
-                        }
-                    }
-                    doneBlock(diskImage, diskData, SDImageCacheTypeDisk);
-                }];
-            }
+            [(queue ?: SDCallbackQueue.mainQueue) async:^{
+                [operation completeWithImage:diskImage data:diskData];
+            }];
         });
     }
-    
+
     return operation;
 }
 
