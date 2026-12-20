@@ -9,6 +9,31 @@
 
 #import "SDTestCase.h"
 
+static NSString * const SDPrefetchRequestStarted = @"SDPrefetchRequestStarted";
+
+// Keep each request in flight until the test cancels the downloader.
+@interface SDPrefetchPendingProtocol : NSURLProtocol
+@end
+
+@implementation SDPrefetchPendingProtocol
+
++ (BOOL)canInitWithRequest:(NSURLRequest *)request {
+    return [request.URL.host isEqualToString:@"prefetch.invalid"];
+}
+
++ (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request {
+    return request;
+}
+
+- (void)startLoading {
+    [[NSNotificationCenter defaultCenter] postNotificationName:SDPrefetchRequestStarted object:self.class];
+}
+
+- (void)stopLoading {
+}
+
+@end
+
 @interface SDWebImagePrefetcher ()
 
 @property (strong, atomic, nonnull) NSMutableSet<SDWebImagePrefetchToken *> *runningTokens;
@@ -152,28 +177,30 @@
 }
 
 - (void)test07DownloaderCancelDuringPrefetching {
-    XCTestExpectation *expectation = [self expectationWithDescription:@"Downloader cancel during prefetch should not hung up"];
-    
-    NSArray *imageURLs = @[@"https://placehold.co/5000x5000.jpg",
-                           @"https://placehold.co/6000x6000.jpg",
-                           @"https://placehold.co/7000x7000.jpg"];
-    for (NSString *url in imageURLs) {
-        [SDImageCache.sharedImageCache removeImageFromDiskForKey:url];
-    }
-    SDWebImagePrefetcher *prefetcher = [[SDWebImagePrefetcher alloc] init];
-    prefetcher.maxConcurrentPrefetchCount = 3;
+    NSURLSessionConfiguration *session = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    session.protocolClasses = @[SDPrefetchPendingProtocol.class];
+    SDWebImageDownloaderConfig *config = [SDWebImageDownloaderConfig new];
+    config.sessionConfiguration = session;
+    SDWebImageDownloader *downloader = [[SDWebImageDownloader alloc] initWithConfig:config];
+    SDWebImageManager *manager = [[SDWebImageManager alloc] initWithCache:SDImageCache.sharedImageCache loader:downloader];
+    SDWebImagePrefetcher *prefetcher = [[SDWebImagePrefetcher alloc] initWithImageManager:manager];
+    NSArray *imageURLs = @[[NSURL URLWithString:@"https://prefetch.invalid/1.jpg"],
+                           [NSURL URLWithString:@"https://prefetch.invalid/2.jpg"],
+                           [NSURL URLWithString:@"https://prefetch.invalid/3.jpg"]];
+    prefetcher.maxConcurrentPrefetchCount = imageURLs.count;
+    XCTestExpectation *started = [self expectationForNotification:SDPrefetchRequestStarted object:SDPrefetchPendingProtocol.class handler:nil];
+    started.expectedFulfillmentCount = imageURLs.count;
+    XCTestExpectation *completed = [self expectationWithDescription:@"Prefetch completes after cancelling all downloads"];
     [prefetcher prefetchURLs:imageURLs progress:nil completed:^(NSUInteger noOfFinishedUrls, NSUInteger noOfSkippedUrls) {
-        expect(noOfSkippedUrls).equal(3);
-        [expectation fulfill];
+        expect(noOfFinishedUrls).equal(imageURLs.count);
+        expect(noOfSkippedUrls).equal(imageURLs.count);
+        [completed fulfill];
     }];
-    
-    // Cancel all download, should not effect the prefetcher logic or cause hung up
-    // Prefetch is not sync, so using wait for testing
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kMinDelayNanosecond), dispatch_get_main_queue(), ^{
-        [SDWebImageDownloader.sharedDownloader cancelAllDownloads];
-    });
-    
-    [self waitForExpectationsWithCommonTimeout];
+
+    [self waitForExpectations:@[started] timeout:kAsyncTestTimeout];
+    [downloader cancelAllDownloads];
+    [self waitForExpectations:@[completed] timeout:kAsyncTestTimeout];
+    [downloader invalidateSessionAndCancel:YES];
 }
 
 - (void)imagePrefetcher:(SDWebImagePrefetcher *)imagePrefetcher didFinishWithTotalCount:(NSUInteger)totalCount skippedCount:(NSUInteger)skippedCount {
