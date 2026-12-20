@@ -108,7 +108,7 @@ jobs:
         include:
           - platform: iOS
             simulatorSDK: iphonesimulator
-            destination: platform=iOS Simulator,name=iPhone 16 Pro Max
+            device: iPhone 16 Pro Max
             scheme: iOS
             flag: ios
           - platform: macOS
@@ -117,12 +117,12 @@ jobs:
             flag: macos
           - platform: tvOS
             simulatorSDK: appletvsimulator
-            destination: platform=tvOS Simulator,name=Apple TV 4K (3rd generation)
+            device: Apple TV 4K (3rd generation)
             scheme: TV
             flag: tvos
           - platform: visionOS
             simulatorSDK: xrsimulator
-            destination: platform=visionOS Simulator,name=Apple Vision Pro
+            device: Apple Vision Pro
             scheme: Vision
             # Avoid running timing-sensitive tests on multiple Vision Pro clones.
             testOptions: -parallel-testing-enabled NO
@@ -154,10 +154,27 @@ jobs:
         run: |
           set -o pipefail
           destination="${{ matrix.destination }}"
-          # OS=latest can match multiple runtimes on the same runner.
           if [[ -n "${{ matrix.simulatorSDK }}" ]]; then
+            # CoreSimulator can report no devices while the runtime images mount.
+            # Prefer the SDK version when multiple runtimes have the same model.
             version=$(xcrun --sdk "${{ matrix.simulatorSDK }}" --show-sdk-version)
-            destination+=",OS=$version"
+            for attempt in {1..6}; do
+              udid=$(xcrun simctl list devices available -j | jq -r \
+                --arg model "${{ matrix.device }}" --arg version "$version" '
+                [.devices | to_entries[] | (.key | split("-")[1:] | map(tonumber)) as $os
+                 | .value[] | select(.name == $model) | {os: $os, udid}]
+                | sort_by((.os == ($version | split(".") | map(tonumber))), .os)
+                | last | .udid // empty')
+              [[ -n "$udid" ]] && break
+              echo "Waiting for ${{ matrix.device }} (attempt $attempt)"
+              sleep 10
+            done
+            if [[ -z "$udid" ]]; then
+              xcrun simctl list devices
+              exit 1
+            fi
+            xcrun simctl bootstatus "$udid" -b
+            destination="id=$udid"
           fi
           xcodebuild build-for-testing -workspace "${{ env.WORKSPACE_NAME }}" -scheme "Tests ${{ matrix.scheme }}" -destination "$destination" -configuration Debug CODE_SIGNING_ALLOWED=NO | xcpretty -c
           xcodebuild test-without-building ${{ matrix.testOptions }} -workspace "${{ env.WORKSPACE_NAME }}" -scheme "Tests ${{ matrix.scheme }}" -destination "$destination" -configuration Debug CODE_SIGNING_ALLOWED=NO
