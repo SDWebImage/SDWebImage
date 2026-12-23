@@ -1,3 +1,8 @@
+## [Unreleased]
+
+### Changes
+- Set the Xcode project's deployment targets to iOS 15.0 for the iOS 27.x SDK and watchOS 9.0 for the watchOS 27.x SDK. Earlier SDKs, SwiftPM and CocoaPods keep their existing minimums.
+
 ## [5.21.7 - 5.21 Patch on Feb 26th 2026]
 See [all tickets marked for the 5.21.7 release](https://github.com/SDWebImage/SDWebImage/milestone/149)
 
