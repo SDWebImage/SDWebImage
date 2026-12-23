@@ -190,6 +190,17 @@ static BOOL SDLoadOnePixelBitmapBuffer(CGImageRef imageRef, uint8_t *r, uint8_t 
 }
 
 static CGImageRef SDImageIOPNGPluginBuggyCreateWorkaround(CGImageRef cgImage) CF_RETURNS_RETAINED {
+    if (!cgImage) {
+        return NULL;
+    }
+    // Only 8-bit RGB images are affected by the iOS 17 indexed-color PNG bug (FB13322459).
+    // Grayscale+alpha (kCGColorSpaceModelMonochrome) PNGs are decoded with genuine non-premultiplied alpha
+    // and must not have their alphaInfo rewritten to premultiplied (see #3719).
+    CGColorSpaceRef colorSpace = CGImageGetColorSpace(cgImage);
+    if (!colorSpace || CGColorSpaceGetModel(colorSpace) != kCGColorSpaceModelRGB) {
+        CGImageRetain(cgImage);
+        return cgImage;
+    }
     CGBitmapInfo bitmapInfo = CGImageGetBitmapInfo(cgImage);
     CGImageAlphaInfo alphaInfo = (bitmapInfo & kCGBitmapAlphaInfoMask);
     CGImageAlphaInfo newAlphaInfo = alphaInfo;
@@ -454,6 +465,10 @@ static BOOL SDImageIOPNGPluginBuggyNeedWorkaround(void) {
     return frameDuration;
 }
 
++ (CGImageRef)createPNGPluginBuggyWorkaroundImageWithCGImage:(CGImageRef)cgImage {
+    return SDImageIOPNGPluginBuggyCreateWorkaround(cgImage);
+}
+
 + (UIImage *)createFrameAtIndex:(NSUInteger)index source:(CGImageSourceRef)source scale:(CGFloat)scale preserveAspectRatio:(BOOL)preserveAspectRatio thumbnailSize:(CGSize)thumbnailSize lazyDecode:(BOOL)lazyDecode animatedImage:(BOOL)animatedImage decodeToHDR:(BOOL)decodeToHDR {
     // `animatedImage` means called from `SDAnimatedImageProvider.animatedImageFrameAtIndex`
     NSDictionary *options;
@@ -575,7 +590,7 @@ static BOOL SDImageIOPNGPluginBuggyNeedWorkaround(void) {
     CFStringRef uttype = CGImageSourceGetType(source);
     SDImageFormat imageFormat = [NSData sd_imageFormatFromUTType:uttype];
     if (imageFormat == SDImageFormatPNG && SDCGImageIs8Bit(imageRef) && SDImageIOPNGPluginBuggyNeedWorkaround()) {
-        CGImageRef newImageRef = SDImageIOPNGPluginBuggyCreateWorkaround(imageRef);
+        CGImageRef newImageRef = [self createPNGPluginBuggyWorkaroundImageWithCGImage:imageRef];
         CGImageRelease(imageRef);
         imageRef = newImageRef;
     }

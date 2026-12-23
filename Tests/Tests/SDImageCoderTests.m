@@ -9,6 +9,7 @@
 
 #import "SDTestCase.h"
 #import "UIColor+SDHexString.h"
+#import "SDImageIOAnimatedCoderInternal.h"
 
 @interface SDWebImageDecoderTests : SDTestCase
 
@@ -628,6 +629,51 @@
     CGImageByteOrderInfo byteOrderInfo = bitmapInfo & kCGBitmapByteOrderMask;
     expect(alphaInfo).equal(kCGImageAlphaLast);
     expect(byteOrderInfo).equal(kCGImageByteOrder16Little);
+    
+    // Gray+Alpha 8-bit PNG (kCGColorSpaceModelMonochrome) should not have its alphaInfo rewritten (see #3719)
+    // 2x2 8-bit gray+alpha PNG: pixel(0,0) = (gray=200, alpha=100), pixel(1,0) = (gray=255, alpha=10)
+    NSString *grayAlphaBase64 = @"iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAQAAADYv8WvAAAAEklEQVR4nGM4kfKfi6Hhv9EJABeQBK8sFzjWAAAAAElFTkSuQmCC";
+    NSData *grayAlphaData = [[NSData alloc] initWithBase64EncodedString:grayAlphaBase64 options:0];
+    UIImage *grayAlphaImage = [SDImageIOCoder.sharedCoder decodedImageWithData:grayAlphaData options:nil];
+    expect(grayAlphaImage).notTo.beNil();
+    CGImageRef grayAlphaCGImage = grayAlphaImage.CGImage;
+    expect(CGImageGetBitsPerComponent(grayAlphaCGImage)).equal(8);
+    expect(CGColorSpaceGetModel(CGImageGetColorSpace(grayAlphaCGImage))).equal(kCGColorSpaceModelMonochrome);
+    expect(CGImageGetBitmapInfo(grayAlphaCGImage) & kCGBitmapAlphaInfoMask).equal(kCGImageAlphaLast);
+    
+    // Directly verify the workaround leaves monochrome gray+alpha images untouched while still converting 8-bit RGB images
+    CGImageRef workaroundGrayAlpha = [SDImageIOAnimatedCoder createPNGPluginBuggyWorkaroundImageWithCGImage:grayAlphaCGImage];
+    expect(workaroundGrayAlpha != NULL).beTruthy();
+    expect(CGImageGetBitmapInfo(workaroundGrayAlpha) & kCGBitmapAlphaInfoMask).equal(kCGImageAlphaLast);
+    uint8_t renderedRGBA[16] = {0};
+    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(renderedRGBA, 2, 2, 8, 8, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, 2, 2), workaroundGrayAlpha);
+    CGContextRelease(ctx);
+    CGImageRelease(workaroundGrayAlpha);
+    // Pixel (0,0) has straight gray=200, alpha=100 -> premultiplied ~78, alpha=100 (would be clamped to 100 if mislabeled premultiplied)
+    uint8_t pixelR = renderedRGBA[0];
+    uint8_t pixelG = renderedRGBA[1];
+    uint8_t pixelB = renderedRGBA[2];
+    uint8_t pixelA = renderedRGBA[3];
+    expect(pixelR).beCloseToWithin(78, 2);
+    expect(pixelG).beCloseToWithin(78, 2);
+    expect(pixelB).beCloseToWithin(78, 2);
+    expect(pixelA).equal(100);
+    
+    // Unconditionally verify the workaround converts an 8-bit RGB CGImage with kCGImageAlphaLast to premultiplied
+    const uint8_t rgbPixel[4] = {153, 232, 232, 51};
+    NSData *rgbData = [NSData dataWithBytes:rgbPixel length:sizeof(rgbPixel)];
+    CGDataProviderRef rgbProvider = CGDataProviderCreateWithCFData((__bridge CFDataRef)rgbData);
+    CGImageRef rgbCGImage = CGImageCreate(1, 1, 8, 32, 4, srgb, (CGBitmapInfo)kCGImageAlphaLast | kCGBitmapByteOrder32Big, rgbProvider, NULL, false, kCGRenderingIntentDefault);
+    expect(rgbCGImage != NULL).beTruthy();
+    CGImageRef workaroundRGB = [SDImageIOAnimatedCoder createPNGPluginBuggyWorkaroundImageWithCGImage:rgbCGImage];
+    expect(workaroundRGB != NULL).beTruthy();
+    expect(CGImageGetBitmapInfo(workaroundRGB) & kCGBitmapAlphaInfoMask).equal(kCGImageAlphaPremultipliedLast);
+    CGImageRelease(workaroundRGB);
+    CGImageRelease(rgbCGImage);
+    CGDataProviderRelease(rgbProvider);
+    CGColorSpaceRelease(srgb);
 }
 
 - (void)test31ThatSVGShouldUseNativeImageClass {
