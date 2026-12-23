@@ -429,6 +429,61 @@ static void SDAssertCGImageFirstComponentWhite(CGImageRef image, OSType pixelTyp
     expect(SDTransformedKeyForKey(key, transformerKey)).equal(@"ftp://root:password@foo.com/image-SDImageFlippingTransformer(1,0).png");
 }
 
+- (void)test11ColorsWithRectGrayscaleAlpha {
+    const size_t width = 8;
+    const size_t height = 8;
+    const size_t components = 2;
+    const size_t bitsPerComponent = 8;
+    const size_t bitsPerPixel = bitsPerComponent * components;
+    const size_t bytesPerRow = width * components;
+    uint8_t bitmap[height * bytesPerRow];
+    for (size_t y = 0; y < height; y++) {
+        for (size_t x = 0; x < width; x++) {
+            size_t pixelIndex = y * width + x;
+            size_t byteIndex = y * bytesPerRow + x * components;
+            bitmap[byteIndex] = (uint8_t)(20 + pixelIndex * 3);
+            bitmap[byteIndex + 1] = (uint8_t)(64 + (pixelIndex % 4) * 50);
+        }
+    }
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceGray();
+    CFDataRef data = CFDataCreate(NULL, bitmap, sizeof(bitmap));
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
+    CFRelease(data);
+    CGImageRef cgImage = CGImageCreate(width, height, bitsPerComponent, bitsPerPixel, bytesPerRow, colorSpace, kCGImageAlphaLast | kCGBitmapByteOrderDefault, provider, NULL, NO, kCGRenderingIntentDefault);
+    CGDataProviderRelease(provider);
+    CGColorSpaceRelease(colorSpace);
+    XCTAssertNotNil((__bridge id)cgImage);
+#if SD_UIKIT || SD_WATCH
+    UIImage *image = [[UIImage alloc] initWithCGImage:cgImage];
+#else
+    UIImage *image = [[UIImage alloc] initWithCGImage:cgImage size:NSZeroSize];
+#endif
+    CGImageRelease(cgImage);
+
+    NSArray<UIColor *> *colors = [image sd_colorsWithRect:CGRectMake(0, 0, width, height)];
+    XCTAssertEqual(colors.count, width * height);
+    for (size_t y = 0; y < height; y++) {
+        for (size_t x = 0; x < width; x++) {
+            size_t pixelIndex = y * width + x;
+            UIColor *rectColor = colors[pixelIndex];
+            UIColor *pointColor = [image sd_colorAtPoint:CGPointMake(x, y)];
+            CGFloat rectWhite = 0, rectAlpha = 0;
+            CGFloat pointWhite = 0, pointAlpha = 0;
+#if SD_UIKIT || SD_WATCH
+            XCTAssertTrue([rectColor getWhite:&rectWhite alpha:&rectAlpha]);
+            XCTAssertTrue([pointColor getWhite:&pointWhite alpha:&pointAlpha]);
+#else
+            [rectColor getWhite:&rectWhite alpha:&rectAlpha];
+            [pointColor getWhite:&pointWhite alpha:&pointAlpha];
+#endif
+            XCTAssertEqualWithAccuracy(rectWhite, pointWhite, 0.01, @"white mismatch at (%zu, %zu)", x, y);
+            XCTAssertEqualWithAccuracy(rectAlpha, pointAlpha, 0.01, @"alpha mismatch at (%zu, %zu)", x, y);
+            CGFloat expectedAlpha = (64 + (pixelIndex % 4) * 50) / 255.0;
+            XCTAssertEqualWithAccuracy(rectAlpha, expectedAlpha, 0.01, @"expected alpha mismatch at (%zu, %zu)", x, y);
+        }
+    }
+}
+
 #pragma mark - Coder Helper
 
 - (void)test20CGImageCreateDecodedWithOrientation {
