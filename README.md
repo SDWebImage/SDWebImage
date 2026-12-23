@@ -124,6 +124,8 @@ You can use those directly, or create similar components of your own, by using t
 - visionOS 1.0 or later
 - Xcode 15.0 or later
 
+Builds from `SDWebImage.xcodeproj`, including Carthage builds and XCFrameworks, target iOS 15.0 with the iOS 27.x SDK and watchOS 9.0 with the watchOS 27.x SDK. Deployment targets for earlier SDKs, Swift Package Manager and CocoaPods remain unchanged.
+
 #### Backwards compatibility
 
 - For iOS 8, macOS 10.10 or Xcode < 11, use [any 5.x version up to 5.9.5](https://github.com/SDWebImage/SDWebImage/releases/tag/5.9.5)
