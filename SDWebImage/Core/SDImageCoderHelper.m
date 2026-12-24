@@ -709,6 +709,10 @@ static const CGFloat kDestSeemOverlap = 2.0f;   // the numbers of pixels to over
                 [image drawInRect:CGRectMake(0, 0, imageSize.width, imageSize.height)];
         }];
     }
+    // The re-draw may fail without error (nil or empty image), keep the original image instead, like the scale down decode does
+    if (!decodedImage.CGImage || decodedImage.size.width <= 0 || decodedImage.size.height <= 0) {
+        return image;
+    }
     SDImageCopyAssociatedObject(image, decodedImage);
     decodedImage.sd_isDecoded = YES;
     return decodedImage;

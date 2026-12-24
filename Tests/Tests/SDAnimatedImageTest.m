@@ -816,6 +816,19 @@ static BOOL _isCalled;
     expect(scaledImage).notTo.equal(image);
 }
 
+- (void)test38AnimatedImageWithStaticHEICDataBehavior {
+    if (@available(iOS 13, tvOS 13, macOS 10.15, *)) {
+        // Single frame HEIC goes through the animated HEIC coder, which is not kept by `SDAnimatedImage`
+        [[SDImageCodersManager sharedManager] addCoder:[SDImageHEICCoder sharedCoder]];
+        NSURL *url = [[NSBundle bundleForClass:[self class]] URLForResource:@"TestImage" withExtension:@"heic"];
+        SDAnimatedImage *image = [[SDAnimatedImage alloc] initWithData:[NSData dataWithContentsOfURL:url]];
+        [[SDImageCodersManager sharedManager] removeCoder:[SDImageHEICCoder sharedCoder]];
+        expect(image).notTo.beNil();
+        expect(image.sd_isAnimated).beFalsy();
+        expect(image.sd_imageFormat).equal(SDImageFormatHEIC);
+    }
+}
+
 - (void)testAnimationTransformerWorks {
     XCTestExpectation *expectation = [self expectationWithDescription:@"test SDAnimatedImageView animationTransformer works"];
     SDAnimatedImageView *imageView = [SDAnimatedImageView new];
