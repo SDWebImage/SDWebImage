@@ -895,7 +895,7 @@ static NSString * _Nullable SDGetCIFilterNameFromBlendMode(CGBlendMode blendMode
         }
         UIColor *color;
         if (components == 2) {
-            Pixel_88 pixel = {pixels[index], pixel[index+1]};
+            Pixel_88 pixel = {pixels[index], pixels[index+1]};
             color = SDGetColorFromGrayscale(pixel, bitmapInfo, colorSpace);
         } else {
             if (components == 3) {
