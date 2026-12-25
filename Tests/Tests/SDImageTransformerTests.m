@@ -429,14 +429,17 @@ static void SDAssertCGImageFirstComponentWhite(CGImageRef image, OSType pixelTyp
     expect(SDTransformedKeyForKey(key, transformerKey)).equal(@"ftp://root:password@foo.com/image-SDImageFlippingTransformer(1,0).png");
 }
 
-- (void)test11ColorsWithRectGrayscaleAlpha {
+- (void)assertColorsWithRectGrayscaleAlphaWithRowPadding:(size_t)rowPadding rect:(CGRect)rect {
     const size_t width = 8;
     const size_t height = 8;
     const size_t components = 2;
     const size_t bitsPerComponent = 8;
     const size_t bitsPerPixel = bitsPerComponent * components;
-    const size_t bytesPerRow = width * components;
-    uint8_t bitmap[height * bytesPerRow];
+    const size_t bytesPerRow = width * components + rowPadding;
+    NSMutableData *bitmapData = [NSMutableData dataWithLength:height * bytesPerRow];
+    uint8_t *bitmap = bitmapData.mutableBytes;
+    // Fill row padding with a sentinel byte distinct from all generated white/alpha values.
+    memset(bitmap, 0xFE, bitmapData.length);
     for (size_t y = 0; y < height; y++) {
         for (size_t x = 0; x < width; x++) {
             size_t pixelIndex = y * width + x;
@@ -446,7 +449,7 @@ static void SDAssertCGImageFirstComponentWhite(CGImageRef image, OSType pixelTyp
         }
     }
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceGray();
-    CFDataRef data = CFDataCreate(NULL, bitmap, sizeof(bitmap));
+    CFDataRef data = CFDataCreate(NULL, bitmap, (CFIndex)bitmapData.length);
     CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
     CFRelease(data);
     CGImageRef cgImage = CGImageCreate(width, height, bitsPerComponent, bitsPerPixel, bytesPerRow, colorSpace, kCGImageAlphaLast | kCGBitmapByteOrderDefault, provider, NULL, NO, kCGRenderingIntentDefault);
@@ -460,12 +463,18 @@ static void SDAssertCGImageFirstComponentWhite(CGImageRef image, OSType pixelTyp
 #endif
     CGImageRelease(cgImage);
 
-    NSArray<UIColor *> *colors = [image sd_colorsWithRect:CGRectMake(0, 0, width, height)];
-    XCTAssertEqual(colors.count, width * height);
-    for (size_t y = 0; y < height; y++) {
-        for (size_t x = 0; x < width; x++) {
+    const size_t rectX = (size_t)CGRectGetMinX(rect);
+    const size_t rectY = (size_t)CGRectGetMinY(rect);
+    const size_t rectWidth = (size_t)CGRectGetWidth(rect);
+    const size_t rectHeight = (size_t)CGRectGetHeight(rect);
+    NSArray<UIColor *> *colors = [image sd_colorsWithRect:rect];
+    XCTAssertEqual(colors.count, rectWidth * rectHeight);
+    for (size_t dy = 0; dy < rectHeight; dy++) {
+        for (size_t dx = 0; dx < rectWidth; dx++) {
+            size_t x = rectX + dx;
+            size_t y = rectY + dy;
             size_t pixelIndex = y * width + x;
-            UIColor *rectColor = colors[pixelIndex];
+            UIColor *rectColor = colors[dy * rectWidth + dx];
             UIColor *pointColor = [image sd_colorAtPoint:CGPointMake(x, y)];
             CGFloat rectWhite = 0, rectAlpha = 0;
             CGFloat pointWhite = 0, pointAlpha = 0;
@@ -478,10 +487,18 @@ static void SDAssertCGImageFirstComponentWhite(CGImageRef image, OSType pixelTyp
 #endif
             XCTAssertEqualWithAccuracy(rectWhite, pointWhite, 0.01, @"white mismatch at (%zu, %zu)", x, y);
             XCTAssertEqualWithAccuracy(rectAlpha, pointAlpha, 0.01, @"alpha mismatch at (%zu, %zu)", x, y);
+            CGFloat expectedWhite = (20 + pixelIndex * 3) / 255.0;
+            XCTAssertEqualWithAccuracy(rectWhite, expectedWhite, 0.01, @"expected white mismatch at (%zu, %zu)", x, y);
             CGFloat expectedAlpha = (64 + (pixelIndex % 4) * 50) / 255.0;
             XCTAssertEqualWithAccuracy(rectAlpha, expectedAlpha, 0.01, @"expected alpha mismatch at (%zu, %zu)", x, y);
         }
     }
+}
+
+- (void)test11ColorsWithRectGrayscaleAlpha {
+    [self assertColorsWithRectGrayscaleAlphaWithRowPadding:0 rect:CGRectMake(0, 0, 8, 8)];
+    [self assertColorsWithRectGrayscaleAlphaWithRowPadding:4 rect:CGRectMake(0, 0, 8, 8)];
+    [self assertColorsWithRectGrayscaleAlphaWithRowPadding:4 rect:CGRectMake(2, 1, 4, 3)];
 }
 
 #pragma mark - Coder Helper
