@@ -207,7 +207,11 @@ static CGFloat SDImageScaleFromPath(NSString *string) {
             _animatedCoder = animatedCoder;
         } else {
             // The coder is not kept, so `sd_imageFormat` can't read it from `animatedImageData`, keep the format like static images
-            super.sd_imageFormat = [NSData sd_imageFormatForImageData:animatedCoder.animatedImageData];
+            // Only when it's known, otherwise the getter can still fall back to the CGImage UTType
+            SDImageFormat format = [NSData sd_imageFormatForImageData:animatedCoder.animatedImageData];
+            if (format != SDImageFormatUndefined) {
+                super.sd_imageFormat = format;
+            }
         }
     }
     return self;
