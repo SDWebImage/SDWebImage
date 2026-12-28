@@ -271,31 +271,38 @@ static NSString * _defaultDiskCacheDirectory;
     SDCallbackQueue *queue = context[SDWebImageContextCallbackQueue];
     if (!data && image) {
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
+            SDImageFormat defaultFormat;
+            // If image is animated, use GIF (APNG may be better, but has bugs before macOS 10.14)
+            if (image.sd_imageFrameCount > 1) {
+                if (@available(iOS 12.0, tvOS 12.0, macOS 10.14, watchOS 5.0, *)) {
+                    defaultFormat = SDImageFormatPNG;
+                } else {
+                    defaultFormat = SDImageFormatGIF;
+                }
+            } else {
+                // If we do not have any data to detect image format, check whether it contains alpha channel to use PNG or JPEG format
+                defaultFormat = [SDImageCoderHelper CGImageContainsAlpha:image.CGImage] ? SDImageFormatPNG : SDImageFormatJPEG;
+            }
             // Check image's associated image format, may return .undefined
             SDImageFormat format = image.sd_imageFormat;
             if (format == SDImageFormatUndefined) {
-                // If image is animated, use GIF (APNG may be better, but has bugs before macOS 10.14)
-                if (image.sd_imageFrameCount > 1) {
-                    if (@available(iOS 12.0, tvOS 12.0, macOS 10.14, watchOS 5.0, *)) {
-                        format = SDImageFormatPNG;
-                    } else {
-                        format = SDImageFormatGIF;
-                    }
-                } else {
-                    // If we do not have any data to detect image format, check whether it contains alpha channel to use PNG or JPEG format
-                    format = [SDImageCoderHelper CGImageContainsAlpha:image.CGImage] ? SDImageFormatPNG : SDImageFormatJPEG;
-                }
+                format = defaultFormat;
             }
-            NSData *encodedData;
-            if ([image respondsToSelector:@selector(animatedImageData)]) {
-                // This API will encode the animation for `SDAnimatedImage` with GIF format
-                encodedData = [image sd_imageDataAsFormat:format];
-            } else {
+            NSData *(^encode)(SDImageFormat) = ^NSData *(SDImageFormat format) {
+                if ([image respondsToSelector:@selector(animatedImageData)]) {
+                    // This API will encode the animation for `SDAnimatedImage` with GIF format
+                    return [image sd_imageDataAsFormat:format];
+                }
                 id<SDImageCoder> imageCoder = context[SDWebImageContextImageCoder];
                 if (!imageCoder) {
                     imageCoder = [SDImageCodersManager sharedManager];
                 }
-                encodedData = [imageCoder encodedDataWithImage:image format:format options:context[SDWebImageContextImageEncodeOptions]];
+                return [imageCoder encodedDataWithImage:image format:format options:context[SDWebImageContextImageEncodeOptions]];
+            };
+            NSData *encodedData = encode(format);
+            if (!encodedData && format != defaultFormat) {
+                // The image format may not be encodable (like WebP with ImageIO), retry with the default format
+                encodedData = encode(defaultFormat);
             }
             dispatch_async(self.ioQueue, ^{
                 [self _storeImageDataToDisk:encodedData forKey:key];

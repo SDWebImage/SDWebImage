@@ -772,6 +772,33 @@
     }
 }
 
+- (void)test35ThatForceDecodeKeepOriginalImageWhenRedrawFails {
+    // Image/IO can return 10 bits packed RGB (non-HDR) images, for example a HEIC thumbnail with SDR decode on iOS 27
+    // The image renderer re-draw returns an empty image for this pixel format
+    size_t width = 60;
+    size_t height = 90;
+    size_t bytesPerRow = width * 4;
+    NSMutableData *pixels = [NSMutableData dataWithLength:bytesPerRow * height];
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3);
+    CGBitmapInfo bitmapInfo = kCGImagePixelFormatRGB101010 | kCGImageByteOrder32Little | kCGImageAlphaNoneSkipFirst;
+    CGImageRef imageRef = CGImageCreate(width, height, 10, 32, bytesPerRow, colorSpace, bitmapInfo, provider, NULL, NO, kCGRenderingIntentDefault);
+    CGDataProviderRelease(provider);
+    CGColorSpaceRelease(colorSpace);
+    expect(imageRef).notTo.beNil();
+#if SD_MAC
+    UIImage *image = [[UIImage alloc] initWithCGImage:imageRef scale:1 orientation:kCGImagePropertyOrientationUp];
+#else
+    UIImage *image = [[UIImage alloc] initWithCGImage:imageRef scale:1 orientation:UIImageOrientationUp];
+#endif
+    CGImageRelease(imageRef);
+
+    UIImage *decodedImage = [SDImageCoderHelper decodedImageWithImage:image policy:SDImageForceDecodePolicyAutomatic];
+    expect(decodedImage).notTo.beNil();
+    expect(decodedImage.CGImage).notTo.beNil();
+    expect(decodedImage.size).equal(CGSizeMake(width, height));
+}
+
 #pragma mark - Utils
 
 - (void)verifyCoder:(id<SDImageCoder>)coder

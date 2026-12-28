@@ -205,6 +205,13 @@ static CGFloat SDImageScaleFromPath(NSString *string) {
         // Only keep the animated coder if frame count > 1, save RAM usage for non-animated image format (APNG/WebP)
         if (animatedCoder.animatedImageFrameCount > 1) {
             _animatedCoder = animatedCoder;
+        } else {
+            // The coder is not kept, so `sd_imageFormat` can't read it from `animatedImageData`, keep the format like static images
+            // Only when it's known, otherwise the getter can still fall back to the CGImage UTType
+            SDImageFormat format = [NSData sd_imageFormatForImageData:animatedCoder.animatedImageData];
+            if (format != SDImageFormatUndefined) {
+                super.sd_imageFormat = format;
+            }
         }
     }
     return self;

@@ -971,6 +971,26 @@ static NSString *kTestImageKeyPNG = @"TestImageKey.png";
     expect(cacheFiles.count).equal(0);
 }
 
+- (void)test59StoreSingleFrameAnimatedImageInFormatThatCannotBeEncoded {
+    if (@available(iOS 14, tvOS 14, macOS 11, *)) {
+        // ImageIO decodes WebP but has no WebP encoder, the disk cache should still write the image in another format
+        NSData *data = [NSData dataWithContentsOfURL:[[NSBundle bundleForClass:[self class]] URLForResource:@"TestImageStatic" withExtension:@"webp"]];
+        SDImageAWebPCoder *coder = [[SDImageAWebPCoder alloc] initWithAnimatedImageData:data options:nil];
+        SDAnimatedImage *image = [[SDAnimatedImage alloc] initWithAnimatedCoder:coder scale:1];
+        expect(image).notTo.beNil();
+        NSString *key = @"TestSingleFrameWebPImage";
+        [SDImageCache.sharedImageCache removeImageFromDiskForKey:key];
+        XCTestExpectation *expectation = [self expectationWithDescription:@"Store single frame WebP image to disk"];
+        [SDImageCache.sharedImageCache storeImage:image imageData:nil forKey:key toDisk:YES completion:^{
+            NSData *diskData = [SDImageCache.sharedImageCache diskImageDataForKey:key];
+            expect(diskData).notTo.beNil();
+            [SDImageCache.sharedImageCache removeImageFromDiskForKey:key];
+            [expectation fulfill];
+        }];
+        [self waitForExpectationsWithCommonTimeout];
+    }
+}
+
 #pragma mark Helper methods
 
 - (UIImage *)testJPEGImage {
