@@ -772,6 +772,38 @@
     }
 }
 
+- (void)test35ThatPreferredPixelFormatFromBackgroundThreadMatchesMainThread {
+    // The dummy images behind `preferredPixelFormat:` are created on the main thread when possible, even if a background thread asks first, see #3899
+    __block SDImagePixelFormat alpha;
+    __block SDImagePixelFormat nonAlpha;
+    XCTestExpectation *expectation = [self expectationWithDescription:@"preferredPixelFormat from a background thread"];
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        alpha = [SDImageCoderHelper preferredPixelFormat:YES];
+        nonAlpha = [SDImageCoderHelper preferredPixelFormat:NO];
+        [expectation fulfill];
+    });
+    [self waitForExpectationsWithCommonTimeout];
+    SDImagePixelFormat mainAlpha = [SDImageCoderHelper preferredPixelFormat:YES];
+    SDImagePixelFormat mainNonAlpha = [SDImageCoderHelper preferredPixelFormat:NO];
+    expect(alpha.bitmapInfo).equal(mainAlpha.bitmapInfo);
+    expect(alpha.alignment).equal(mainAlpha.alignment);
+    expect(nonAlpha.bitmapInfo).equal(mainNonAlpha.bitmapInfo);
+    expect(nonAlpha.alignment).equal(mainNonAlpha.alignment);
+}
+
+- (void)test36ThatPreferredPixelFormatDoesNotBlockWhenMainThreadWaits {
+    // The main thread can be blocked waiting for the decoding thread (for example `SDImageCacheQueryDiskDataSync`), so `preferredPixelFormat:` must not wait for the main thread forever
+    __block SDImagePixelFormat alpha;
+    dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        alpha = [SDImageCoderHelper preferredPixelFormat:YES];
+        dispatch_semaphore_signal(semaphore);
+    });
+    long result = dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)));
+    expect(result).equal(0);
+    expect(alpha.alignment).beGreaterThan(0);
+}
+
 #pragma mark - Utils
 
 - (void)verifyCoder:(id<SDImageCoder>)coder
