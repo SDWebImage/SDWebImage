@@ -22,6 +22,7 @@
 #import "SDImageAPNGCoder.h"
 #import "SDImageGIFCoder.h"
 #import <Accelerate/Accelerate.h>
+#import <stdatomic.h>
 
 #define kCGColorSpaceDeviceRGB CFSTR("kCGColorSpaceDeviceRGB")
 
@@ -74,40 +75,78 @@ static inline BOOL SDImageSupportsHardwareHEVCDecoder(void) {
 }
 #endif
 
-static UIImage * _Nonnull SDImageGetAlphaDummyImage(void) {
-    static dispatch_once_t onceToken;
-    static UIImage *dummyImage;
-    dispatch_once(&onceToken, ^{
-        SDGraphicsImageRendererFormat *format = [SDGraphicsImageRendererFormat preferredFormat];
-        format.scale = 1;
-        format.opaque = NO;
-        CGSize size = CGSizeMake(1, 1);
-        SDGraphicsImageRenderer *renderer = [[SDGraphicsImageRenderer alloc] initWithSize:size format:format];
-        dummyImage = [renderer imageWithActions:^(CGContextRef  _Nonnull context) {
-            CGContextSetFillColorWithColor(context, UIColor.redColor.CGColor);
-            CGContextFillRect(context, CGRectMake(0, 0, size.width, size.height));
-        }];
-        NSCAssert(dummyImage, @"The sample alpha image (1x1 pixels) returns nil, OS bug ?");
-    });
+static UIImage * _Nonnull SDImageCreateDummyImage(BOOL opaque) {
+    SDGraphicsImageRendererFormat *format = [SDGraphicsImageRendererFormat preferredFormat];
+    format.scale = 1;
+    format.opaque = opaque;
+    CGSize size = CGSizeMake(1, 1);
+    SDGraphicsImageRenderer *renderer = [[SDGraphicsImageRenderer alloc] initWithSize:size format:format];
+    UIImage *dummyImage = [renderer imageWithActions:^(CGContextRef  _Nonnull context) {
+        CGContextSetFillColorWithColor(context, UIColor.redColor.CGColor);
+        CGContextFillRect(context, CGRectMake(0, 0, size.width, size.height));
+    }];
+    NSCAssert(dummyImage, @"The sample %@ image (1x1 pixels) returns nil, OS bug ?", opaque ? @"non-alpha" : @"alpha");
     return dummyImage;
 }
 
-static UIImage * _Nonnull SDImageGetNonAlphaDummyImage(void) {
+static UIImage *SDAlphaDummyImage;
+static UIImage *SDNonAlphaDummyImage;
+
+#if SD_UIKIT
+// Entered once, and left once the dummy images exist, whichever thread creates them. Every waiting thread is released then.
+static dispatch_group_t SDDummyImagesGroup(void) {
     static dispatch_once_t onceToken;
-    static UIImage *dummyImage;
+    static dispatch_group_t group;
     dispatch_once(&onceToken, ^{
-        SDGraphicsImageRendererFormat *format = [SDGraphicsImageRendererFormat preferredFormat];
-        format.scale = 1;
-        format.opaque = YES;
-        CGSize size = CGSizeMake(1, 1);
-        SDGraphicsImageRenderer *renderer = [[SDGraphicsImageRenderer alloc] initWithSize:size format:format];
-        dummyImage = [renderer imageWithActions:^(CGContextRef  _Nonnull context) {
-            CGContextSetFillColorWithColor(context, UIColor.redColor.CGColor);
-            CGContextFillRect(context, CGRectMake(0, 0, size.width, size.height));
-        }];
-        NSCAssert(dummyImage, @"The sample non-alpha image (1x1 pixels) returns nil, OS bug ?");
+        group = dispatch_group_create();
+        dispatch_group_enter(group);
     });
-    return dummyImage;
+    return group;
+}
+#endif
+
+static void SDImageCreateDummyImages(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        SDAlphaDummyImage = SDImageCreateDummyImage(NO);
+        SDNonAlphaDummyImage = SDImageCreateDummyImage(YES);
+#if SD_UIKIT
+        dispatch_group_leave(SDDummyImagesGroup());
+#endif
+    });
+}
+
+static void SDImagePrepareDummyImages(void) {
+#if SD_UIKIT
+    static atomic_bool prepared = false;
+    if (!atomic_load(&prepared) && !NSThread.isMainThread) {
+        // The first `UIGraphicsImageRenderer` in the process sets up a UIKit reuse pool that reads `-[UIApplication applicationState]`, which is main-thread-only. When this is the first renderer, as when an image is decoded right after launch, create the dummy images on the main thread. See #3899
+        // Wait with a timeout instead of `dispatch_sync`: the main thread may be waiting for this thread, for example with `SDImageCacheQueryDiskDataSync`. After the timeout, create them on this thread as before.
+        // All waiting threads share one main-queue block and are released as soon as the images exist, even when another thread created them after its own timeout.
+        dispatch_group_t group = SDDummyImagesGroup();
+        static atomic_flag scheduled = ATOMIC_FLAG_INIT;
+        if (!atomic_flag_test_and_set(&scheduled)) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                SDImageCreateDummyImages();
+            });
+        }
+        dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(NSEC_PER_SEC)));
+    }
+#endif
+    SDImageCreateDummyImages();
+#if SD_UIKIT
+    atomic_store(&prepared, true);
+#endif
+}
+
+static UIImage * _Nonnull SDImageGetAlphaDummyImage(void) {
+    SDImagePrepareDummyImages();
+    return SDAlphaDummyImage;
+}
+
+static UIImage * _Nonnull SDImageGetNonAlphaDummyImage(void) {
+    SDImagePrepareDummyImages();
+    return SDNonAlphaDummyImage;
 }
 
 static SDImageCoderDecodeSolution kDefaultDecodeSolution = SDImageCoderDecodeSolutionAutomatic;
