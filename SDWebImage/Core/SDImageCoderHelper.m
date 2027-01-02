@@ -92,11 +92,27 @@ static UIImage * _Nonnull SDImageCreateDummyImage(BOOL opaque) {
 static UIImage *SDAlphaDummyImage;
 static UIImage *SDNonAlphaDummyImage;
 
+#if SD_UIKIT
+// Entered once, and left once the dummy images exist, whichever thread creates them. Every waiting thread is released then.
+static dispatch_group_t SDDummyImagesGroup(void) {
+    static dispatch_once_t onceToken;
+    static dispatch_group_t group;
+    dispatch_once(&onceToken, ^{
+        group = dispatch_group_create();
+        dispatch_group_enter(group);
+    });
+    return group;
+}
+#endif
+
 static void SDImageCreateDummyImages(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         SDAlphaDummyImage = SDImageCreateDummyImage(NO);
         SDNonAlphaDummyImage = SDImageCreateDummyImage(YES);
+#if SD_UIKIT
+        dispatch_group_leave(SDDummyImagesGroup());
+#endif
     });
 }
 
@@ -106,12 +122,15 @@ static void SDImagePrepareDummyImages(void) {
     if (!atomic_load(&prepared) && !NSThread.isMainThread) {
         // The first `UIGraphicsImageRenderer` in the process sets up a UIKit reuse pool that reads `-[UIApplication applicationState]`, which is main-thread-only. When this is the first renderer, as when an image is decoded right after launch, create the dummy images on the main thread. See #3899
         // Wait with a timeout instead of `dispatch_sync`: the main thread may be waiting for this thread, for example with `SDImageCacheQueryDiskDataSync`. After the timeout, create them on this thread as before.
-        dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            SDImagePrepareDummyImages();
-            dispatch_semaphore_signal(semaphore);
-        });
-        dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(NSEC_PER_SEC)));
+        // All waiting threads share one main-queue block and are released as soon as the images exist, even when another thread created them after its own timeout.
+        dispatch_group_t group = SDDummyImagesGroup();
+        static atomic_flag scheduled = ATOMIC_FLAG_INIT;
+        if (!atomic_flag_test_and_set(&scheduled)) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                SDImageCreateDummyImages();
+            });
+        }
+        dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(NSEC_PER_SEC)));
     }
 #endif
     SDImageCreateDummyImages();
